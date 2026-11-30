@@ -254,6 +254,11 @@ function setMode(m) { state.mode = Math.min(3, Math.max(1, m)); render(); }
 
 /* simulated ride: hold the big number (or Space / Up arrow) */
 const TOP = {1:15, 2:25, 3:45};
+const FREE_TOP = 130;  // top speed in the demo when the limit is turned off
+const LIMIT_KEY = "frenzy-no-limit";
+let limitOn = true;
+try { limitOn = localStorage.getItem(LIMIT_KEY) !== "1"; } catch {}
+const limitMsg = () => limitOn ? "TOP SPEED  15  25  45 KMH" : "SPEED LIMIT OFF";
 let riding = false, last = performance.now();
 setInterval(() => {
   const now = performance.now(), dt = Math.min((now - last) / 1000, 0.5);
@@ -262,7 +267,11 @@ setInterval(() => {
     if (gps.signal && Date.now() - gps.seen > 6000) { gps.signal = false; state.speed = 0; render(); }
     return;
   }
-  const s = state, target = riding ? TOP[s.mode] : 0;
+  if (vesc.on) {  // real controller data only; silence for 3 s means the speed is unknown
+    if (Date.now() - vesc.seen > 3000 && state.speed) { state.speed = 0; state.hubA = 0; render(); }
+    return;
+  }
+  const s = state, target = riding ? (limitOn ? TOP[s.mode] : FREE_TOP) : 0;
   const rate = target > s.speed ? 4 + 3 * s.mode : 8;
   s.speed += Math.sign(target - s.speed) * Math.min(Math.abs(target - s.speed), rate * dt);
   const km = s.speed * dt / 60;  // demo time: 1 second = 1 minute of riding
@@ -299,7 +308,8 @@ el("rect", {x:260, y:18, width:480, height:58, rx:3, fill:"none", stroke:WHITE, 
 text(label(), "FRENZY MENU", 500, 32, 30, {max:440});
 rule(94); rule(506);
 const msg = label();
-const say = t => { text(msg, t, 500, 532, 32, {color:CYAN, max:940}); fitStrokes(); };
+let onSay = () => {};
+const say = t => { text(msg, t, 500, 532, 32, {color:CYAN, max:940}); onSay(t); fitStrokes(); };
 
 function key(x, y, width, name, action) {
   const frame = el("rect", {x, y, width, height:84, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, menu);
@@ -315,9 +325,14 @@ function key(x, y, width, name, action) {
 const modeKeys = [1,2,3].map(m => key(24 + (m - 1) * 322, 108, 308, "MODE " + m, () => { setMode(m); refreshMenu(); }));
 key(24, 206, 469, "RESET TRIP", () => { state.trip = 0; render(); say("TRIP IS 0"); });
 key(507, 206, 469, "RESET KM", () => { state.odo = 0; state.trip = 0; render(); say("KM IS 0"); });
-key(24, 304, 308, "BATTERY 100%", () => { state.battery = 100; state.voltage = 67.6; render(); say("BATTERY IS 100%"); });
-const lightKey = key(346, 304, 308, "BACKLIGHT", () => { light = (light + 1) % 3; lcd.style.setProperty("--bright", LIGHT[light][1]); refreshMenu(); });
-const gpsKey = key(668, 304, 308, "GPS", () => { gpsToggle(); refreshMenu(); });
+key(24, 304, 223, "BATTERY 100%", () => { state.battery = 100; state.voltage = 67.6; render(); say("BATTERY IS 100%"); });
+const lightKey = key(267, 304, 223, "BACKLIGHT", () => { light = (light + 1) % 3; lcd.style.setProperty("--bright", LIGHT[light][1]); refreshMenu(); });
+const gpsKey = key(510, 304, 223, "GPS", () => { gpsToggle(); refreshMenu(); });
+const limitKey = key(753, 304, 223, "LIMIT", () => {
+  limitOn = !limitOn;
+  try { localStorage.setItem(LIMIT_KEY, limitOn ? "0" : "1"); } catch {}
+  refreshMenu(); say(limitMsg());
+});
 key(24, 402, 223, "FULL SCREEN", () => fullScreen());
 key(267, 402, 223, "BLUETOOTH", () => bluetooth());
 key(510, 402, 223, "TURN OFF", () => powerOff());
@@ -329,9 +344,10 @@ function refreshMenu() {
   modeKeys.forEach((draw, i) => draw("MODE " + (i + 1), state.mode === i + 1));
   lightKey("LIGHT: " + LIGHT[light][0]);
   gpsKey(gps.on ? "GPS: ON" : "GPS: OFF", gps.on);
+  limitKey(limitOn ? "LIMIT: ON" : "LIMIT: OFF", !limitOn);
   fitStrokes();
 }
-function openMenu() { pause(true); lcd.appendChild(menu); showMenu(true); say("TOP SPEED  15  25  45 KMH"); refreshMenu(); }
+function openMenu() { pause(true); lcd.appendChild(menu); showMenu(true); say(limitMsg()); refreshMenu(); }
 function closeMenu() { showMenu(false); pause(false); }
 
 let noticeTimer;
@@ -344,21 +360,95 @@ function notify(t) {
 /* Bluetooth: a real connection. Only the standard battery level is read, if the device offers it. */
 const bt = {device:null, battery:null, icon:null};
 function btLost() {
+  vescStop();
   bt.device = null; bt.battery = null;
   bt.icon?.setAttribute("opacity", .3);
   notify("BLUETOOTH OFF");
 }
+
+/* VESC over Bluetooth: Nordic UART (VESC Express / NRF UART module) or HM-10 style FFE0.
+   Asks the controller for COMM_GET_VALUES 5 times a second and shows the real numbers. */
+const VESC_SET = {polePairs:15, wheelMm:254, vEmpty:54, vFull:67.6};  // change these to match your scooter
+const vesc = {on:false, buf:[], timer:null, seen:0, got:false, last:0};
+const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const HM10 = "0000ffe0-0000-1000-8000-00805f9b34fb", HM10_CH = "0000ffe1-0000-1000-8000-00805f9b34fb";
+function crc16(bytes) {
+  let c = 0;
+  for (const b of bytes) { c ^= b << 8; for (let i = 0; i < 8; i++) c = (c & 0x8000) ? ((c << 1) ^ 0x1021) : (c << 1); c &= 0xffff; }
+  return c;
+}
+function vescFrame(payload) {
+  const c = crc16(payload);
+  return new Uint8Array([2, payload.length, ...payload, c >> 8, c & 255, 3]);
+}
+function vescValues(p) {
+  if (p[0] !== 4 || p.length < 54) return;
+  const dv = new DataView(Uint8Array.from(p).buffer);
+  const tFet = dv.getInt16(1) / 10, tMotor = dv.getInt16(3) / 10, iMotor = dv.getInt32(5) / 100;
+  const erpm = dv.getInt32(23), vIn = dv.getInt16(27) / 10;
+  const now = performance.now(), dt = vesc.last ? Math.min((now - vesc.last) / 1000, 1) : 0;
+  vesc.last = now; vesc.seen = Date.now();
+  if (!vesc.got) { vesc.got = true; notify("VESC LIVE"); }
+  const kmh = Math.abs(erpm) / VESC_SET.polePairs * Math.PI * VESC_SET.wheelMm / 1000 * 60 / 1000;
+  const s = state;
+  s.voltage = vIn; s.hubT = tMotor; s.batT = tFet; s.hubA = Math.abs(iMotor);
+  if (bt.battery === null) s.battery = Math.max(0, Math.min(100, (vIn - VESC_SET.vEmpty) / (VESC_SET.vFull - VESC_SET.vEmpty) * 100));
+  if (!gps.on) {
+    s.speed = menuOpen ? 0 : (kmh < 0.5 ? 0 : kmh);
+    const km = s.speed * dt / 3600;
+    s.trip = (s.trip + km) % 1000; s.odo = (s.odo + km) % 100000; s.service = Math.max(0, s.service - km);
+  }
+  if (!menuOpen) render();
+}
+function vescChunk(bytes) {
+  vesc.buf.push(...bytes);
+  if (vesc.buf.length > 600) vesc.buf.length = 0;
+  const b = vesc.buf;
+  while (b.length) {
+    if (b[0] !== 2 && b[0] !== 3) { b.shift(); continue; }
+    const long = b[0] === 3, head = long ? 3 : 2;
+    if (b.length < head) return;
+    const len = long ? (b[1] << 8 | b[2]) : b[1], total = len + head + 3;
+    if (b.length < total) return;
+    const payload = b.slice(head, head + len), crc = b[head + len] << 8 | b[head + len + 1];
+    if (b[total - 1] === 3 && crc === crc16(payload)) { b.splice(0, total); vescValues(payload); }
+    else b.shift();
+  }
+}
+async function vescStart(server) {
+  let rx, tx;
+  try {
+    const svc = await server.getPrimaryService(NUS);
+    rx = await svc.getCharacteristic(NUS_RX); tx = await svc.getCharacteristic(NUS_TX);
+  } catch {
+    try { const svc = await server.getPrimaryService(HM10); rx = tx = await svc.getCharacteristic(HM10_CH); }
+    catch { return false; }
+  }
+  tx.addEventListener("characteristicvaluechanged", e => vescChunk(new Uint8Array(e.target.value.buffer)));
+  await tx.startNotifications();
+  const ask = vescFrame([4]);
+  const send = () => (rx.properties.writeWithoutResponse ? rx.writeValueWithoutResponse(ask) : rx.writeValue(ask)).catch(() => {});
+  vesc.on = true; vesc.got = false; vesc.buf.length = 0; vesc.last = 0; vesc.seen = Date.now();
+  clearInterval(vesc.timer); vesc.timer = setInterval(send, 200); send();
+  setTimeout(() => { if (vesc.on && !vesc.got) notify("NO VESC DATA"); }, 4000);
+  return true;
+}
+function vescStop() { clearInterval(vesc.timer); vesc.on = false; vesc.got = false; vesc.buf.length = 0; }
+
 async function bluetooth() {
   if (bt.device) return bt.device.gatt.disconnect();  // second tap disconnects
   if (!navigator.bluetooth) return explain("BLUETOOTH");
   try {
-    const device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:["battery_service"]});
+    const device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:["battery_service", "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "0000ffe0-0000-1000-8000-00805f9b34fb"]});
     notify("CONNECTING");
     device.addEventListener("gattserverdisconnected", btLost, {once:true});
-    const server = await device.gatt.connect();
+    let server;
+    try { server = await device.gatt.connect(); }
+    catch { return notify("COULD NOT CONNECT"); }
     bt.device = device;
     bt.icon.setAttribute("opacity", 1);
     notify("CONNECTED " + (device.name || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").slice(0, 16));
+    try { if (await vescStart(server)) return; } catch { vescStop(); }
     try {
       const c = await (await server.getPrimaryService("battery_service")).getCharacteristic("battery_level");
       const read = v => { bt.battery = v.getUint8(0); state.battery = bt.battery; render(); };
@@ -367,7 +457,9 @@ async function bluetooth() {
       await c.startNotifications();
     } catch { /* no standard battery service: stay connected, values stay demo */ }
   } catch (e) {
-    if (e.name === "NotFoundError") notify("BLUETOOTH CANCELLED"); else explain("BLUETOOTH");
+    if (e.name === "NotFoundError") notify("BLUETOOTH CANCELLED");
+    else if (e.name === "NetworkError") notify("COULD NOT CONNECT");
+    else explain("BLUETOOTH");
   }
 }
 
@@ -538,8 +630,8 @@ function helpText(feature) {
     ? ["LOCATION IS NOT ALLOWED", "ALLOW IT IN BROWSER AND PHONE SETTINGS", "THEN TAP THE GPS PIN AGAIN"]
     : ["GPS NEEDS AN HTTPS LINK", "PUT THE ZIP FILE ON NETLIFY", "THEN OPEN YOUR HTTPS LINK"];
   if (/iPhone|iPad|iPod/.test(navigator.userAgent))
-    return ["IPHONE BROWSERS HAVE", "NO WEB BLUETOOTH", "GPS CAN STILL WORK"];
-  return ["BLUETOOTH COULD NOT START", "USE CHROME OR EDGE", "AND TURN BLUETOOTH ON"];
+    return ["SAFARI HAS NO BLUETOOTH", "OPEN THIS LINK IN BLUEFY", "FREE APP IN THE APP STORE"];
+  return ["TURN ON BLUETOOTH AND LOCATION", "USE CHROME OR SAMSUNG INTERNET", "THEN TAP BLUETOOTH AGAIN"];
 }
 function explain(feature) {
   pause(true); showMenu(false);
@@ -548,6 +640,54 @@ function explain(feature) {
   lcd.appendChild(help); help.setAttribute("display", "inline"); fitStrokes();
 }
 const hideHelp = () => help.setAttribute("display", "none");
+
+/* first-start setup: shown once on the very first launch, never again */
+const SETUP_KEY = "frenzy-setup-done";
+const setup = el("g", {id:"lcdSetup", display:"none"});
+const stGrad = el("radialGradient", {id:"setupBg", gradientUnits:"userSpaceOnUse", cx:500, cy:252, r:700}, setup);
+[["0","#5c141b"], ["0.55","#3d0d13"], ["1","#210509"]].forEach(([offset, c]) => el("stop", {offset, "stop-color":c}, stGrad));
+el("rect", {x:-2000, y:-2000, width:5000, height:4600, fill:"url(#setupBg)"}, setup);
+const sLabel = () => el("g", {}, setup);
+el("rect", {x:260, y:18, width:480, height:58, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, setup);
+text(sLabel(), "FRENZY SETUP", 500, 32, 30, {max:440});
+[94, 506].forEach(y => el("line", {x1:18, y1:y, x2:982, y2:y, stroke:WHITE, "stroke-width":2}, setup));
+const setupMsg = sLabel();
+const setupSay = t => text(setupMsg, t, 500, 532, 32, {color:CYAN, max:940});
+function sKey(x, y, width, name, action) {
+  const frame = el("rect", {x, y, width, height:84, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, setup);
+  const g = sLabel();
+  const draw = (str, on) => {
+    frame.setAttribute("fill", on ? "#ffe3df" : "none");
+    text(g, str, x + width / 2, y + 22, 40, {max:width - 36, color:on ? INK : WHITE});
+  };
+  draw(name, false);
+  hit(x, y, width, 84, name, action, setup);
+  return draw;
+}
+const sModes = [1,2,3].map(m => sKey(24 + (m - 1) * 322, 108, 308, "MODE " + m, () => { setMode(m); refreshSetup(); }));
+const sGps = sKey(24, 206, 469, "GPS", () => { gpsToggle(); refreshSetup(); });
+const sBt = sKey(507, 206, 469, "BLUETOOTH", () => { bluetooth(); });
+const sLight = sKey(24, 304, 469, "BACKLIGHT", () => { light = (light + 1) % 3; lcd.style.setProperty("--bright", LIGHT[light][1]); refreshSetup(); });
+sKey(507, 304, 469, "FULL SCREEN", () => fullScreen());
+sKey(24, 402, 952, "DONE", () => {
+  try { localStorage.setItem(SETUP_KEY, "1"); } catch {}
+  setup.setAttribute("display", "none"); pause(false);
+});
+const setupShown = () => setup.getAttribute("display") !== "none";
+function refreshSetup() {
+  sModes.forEach((draw, i) => draw("MODE " + (i + 1), state.mode === i + 1));
+  sGps(gps.on ? "GPS: ON" : "GPS: OFF", gps.on);
+  sBt(bt.device ? "BLUETOOTH: ON" : "BLUETOOTH", !!bt.device);
+  sLight("LIGHT: " + LIGHT[light][0]);
+  fitStrokes();
+}
+onSay = t => { if (setupShown()) { setupSay(t); refreshSetup(); } };
+function maybeSetup() {
+  try { if (localStorage.getItem(SETUP_KEY) === "1") return; } catch {}
+  pause(true); showMenu(false);
+  lcd.appendChild(setup); setup.setAttribute("display", "inline");
+  refreshSetup(); setupSay("FIRST START  SET UP ONCE"); fitStrokes();
+}
 
 let loading, fading;
 function boot() {
@@ -574,7 +714,7 @@ function boot() {
     clearInterval(loading);
     fading = setTimeout(() => {  // hold the green lights briefly, then fade
       splash.style.opacity = 0;
-      fading = setTimeout(() => { splash.setAttribute("display", "none"); lcd.classList.remove("race"); pause(false); }, 500);
+      fading = setTimeout(() => { splash.setAttribute("display", "none"); lcd.classList.remove("race"); pause(false); maybeSetup(); }, 500);
     }, 600);
   };
   loading = setInterval(step, 60);
@@ -623,7 +763,7 @@ hit(790, 14, 68, 66, "Power off", powerOff);
 
 hit(300, 150, 400, 300, "Turn on", boot, offScreen);
 
-hit(300, 440, 400, 100, "Close help", () => { hideHelp(); pause(false); }, help);
+hit(300, 440, 400, 100, "Close help", () => { hideHelp(); pause(setupShown()); }, help);
 
 new ResizeObserver(fitStrokes).observe(lcd);
 boot();

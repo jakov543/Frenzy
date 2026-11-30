@@ -129,7 +129,7 @@
 
 
 <script>
-window.addEventListener("error", e => { const d = document.getElementById("err"); if (d) { d.style.display = "block"; d.textContent += "ERROR: " + e.message + " (line " + e.lineno + ")\n"; } });
+window.addEventListener("error", e => { const d = document.getElementById("err"); if (e.message === "Script error." || !e.lineno) return; if (d) { d.style.display = "block"; d.textContent += "ERROR: " + e.message + " (line " + e.lineno + ")\n"; } });
 </script>
 <script>
 "use strict";

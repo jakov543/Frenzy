@@ -87,6 +87,17 @@
   #hint { position:fixed; left:0; right:0; bottom:max(14px,env(safe-area-inset-bottom)); text-align:center; color:#9fb0c4; display:none; }
   @media (orientation:portrait) and (max-width:700px) { #hint:not([hidden]) { display:block; } }
   #lcdSplash { transition:opacity .5s; }
+  /* loading screen edit: speed streaks, slide-ins, zoom punch and a ring at 100 */
+  .streak { animation:streak .9s linear infinite both; }
+  @keyframes streak { 0% { transform:translateX(1300px); opacity:0; } 20% { opacity:.55; } 100% { transform:translateX(-900px); opacity:0; } }
+  .slide { animation:slide .6s cubic-bezier(.15,.9,.25,1.15) both; }
+  @keyframes slide { from { transform:translateX(520px); opacity:0; } to { transform:none; opacity:1; } }
+  .punch { transform-box:fill-box; transform-origin:center; animation:punch .55s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes punch { from { transform:scale(1.7) rotate(-25deg); opacity:0; } to { transform:none; opacity:1; } }
+  .rise { animation:rise .5s ease-out both; }
+  @keyframes rise { from { transform:translateY(90px); opacity:0; } to { transform:none; opacity:1; } }
+  .burst { transform-box:fill-box; transform-origin:center; animation:burst .7s ease-out both; }
+  @keyframes burst { from { transform:scale(1); opacity:.9; } to { transform:scale(1.7); opacity:0; } }
   main { width:100vw; max-width:none; height:100dvh; }
   body .bezel { height:100%; padding:0; border-radius:0; box-shadow:none; }
   body .screen { width:100%; height:100%; aspect-ratio:auto; border-radius:0;
@@ -146,10 +157,10 @@ const G = {
   "3":[48,"M2 14Q6 0 25 0Q47 0 47 24Q47 48 20 48Q48 48 48 74Q48 100 24 100Q5 100 0 85"],
   "4":[48,"M36 100V0L0 70H48"],
   "5":[48,"M45 0H5L2 48Q10 40 25 40Q48 40 48 70Q48 100 24 100Q6 100 0 86"],
-  "6":[48,"M44 8Q37 0 26 0Q0 0 0 40V74Q0 100 24 100Q48 100 48 72Q48 46 26 46Q8 46 0 60"],
+  "6":[48,"M44 8Q37 0 26 0Q0 0 0 40V74Q0 100 24 100Q48 100 48 72Q48 46 24 46Q0 46 0 72"],
   "7":[48,"M0 0H48L18 100"],
   "8":[48,"M24 48Q3 48 3 24Q3 0 24 0Q45 0 45 24Q45 48 24 48Q0 48 0 74Q0 100 24 100Q48 100 48 74Q48 48 24 48Z"],
-  "9":[48,"M4 92Q11 100 22 100Q48 100 48 60V26Q48 0 24 0Q0 0 0 28Q0 54 22 54Q40 54 48 40"],
+  "9":[48,"M4 92Q11 100 22 100Q48 100 48 60V26Q48 0 24 0Q0 0 0 28Q0 54 24 54Q48 54 48 28"],
   A:[50,"M0 100L25 0L50 100M10 66H40"],
   B:[46,"M0 0V100H24Q46 100 46 74Q46 48 22 48H0M0 0H22Q43 0 43 24Q43 48 22 48"],
   C:[46,"M46 17Q43 0 24 0Q0 0 0 20V80Q0 100 24 100Q43 100 46 83"],
@@ -243,22 +254,25 @@ const out = {};
 const DEFAULTS = {service:1000, speed:0, battery:100, voltage:67.6, hubT:0, batT:0, hubA:0, trip:0, odo:0, mode:3};
 const state = {...DEFAULTS};
 let notice = "";
-const gps = {on:false, signal:false, watch:null, anchor:null, seen:0, demo:null, lock:null, icon:null};
+const gps = {on:false, signal:false, watch:null, anchor:null, seen:0, icon:null};
 const pad = (v, n) => String(Math.round(v)).padStart(n, "0");
 
 function render() {
   const s = state;
-  if (gps.on) saveReal();
+  if (real.on) saveReal();
+  const live = vesc.on && vesc.got && !vescSilent();
+  const noCtl = (vesc.on || vesc.lost) && !live;  // controller expected, but no fresh data
+  const blind = noCtl || (gps.on && !vesc.on);    // no real voltage, temperatures or amps
   text(out.service, notice || `SERVICE IN ${Math.round(s.service)} KM`, 500, 32, 30, {max:450});
-  text(out.speed, gps.on && !gps.signal ? "--" : String(Math.round(s.speed)), 500, 104, 272, {weight:25, max:490, sx:1.25});
+  text(out.speed, (gps.on ? !gps.signal : noCtl) ? "--" : String(Math.round(s.speed)), 500, 104, 272, {weight:25, max:450, sx:1.25});
   text(out.mode, `MODE: ${s.mode}`, 907, 220, 38, {max:140});
-  text(out.battery, gps.on && bt.battery === null ? "--%" : `${Math.round(s.battery)}%`, 34, 418, 44, {anchor:"start"});
-  text(out.voltage, gps.on ? "--V" : `${s.voltage.toFixed(1)}V`, 966, 418, 44, {anchor:"end"});
+  text(out.battery, blind && bt.battery === null ? "--%" : `${Math.round(s.battery)}%`, 34, 418, 44, {anchor:"start"});
+  text(out.voltage, blind ? "--V" : `${s.voltage.toFixed(1)}V`, 966, 418, 44, {anchor:"end"});
   const values = {
     hubT:`${pad(s.hubT,2)}°C`, batT:`${pad(s.batT,2)}°C`, hubA:`${pad(s.hubA,2)}A`,
-    trip:`${pad(s.trip,3)}A`,  odo:`${(Math.floor(s.odo * 10 + 1e-6) / 10).toFixed(1).padStart(7,"0")} KM`
+    trip:`${(Math.floor(s.trip * 10) / 10).toFixed(1)} KM`,  odo:`${(Math.floor(s.odo * 10 + 1e-6) / 10).toFixed(1).padStart(7,"0")} KM`
   };
-  if (gps.on) Object.assign(values, {hubT:"--°C", batT:"--°C", hubA:"--A", trip:`${(Math.floor(s.trip * 10) / 10).toFixed(1)} KM`});
+  if (blind) Object.assign(values, {hubT:"--°C", batT:"--°C", hubA:"--A"});
   Object.keys(values).forEach((k, i) =>
     text(out[k], values[k], cols[i].x, 498, 44, {max: i === 4 ? 320 : 135}));
   fitStrokes();
@@ -279,12 +293,12 @@ let riding = false, last = performance.now();
 setInterval(() => {
   const now = performance.now(), dt = Math.min((now - last) / 1000, 0.5);
   last = now;
-  if (gps.on) {  // real readings only; no fix for 6 s means the speed is unknown
-    if (gps.signal && Date.now() - gps.seen > 6000) { gps.signal = false; state.speed = 0; render(); }
-    return;
-  }
-  if (vesc.on) {  // real controller data only; silence for 3 s means the speed is unknown
-    if (Date.now() - vesc.seen > 3000 && state.speed) { state.speed = 0; state.hubA = 0; render(); }
+  if (real.on) {  // real readings only, never the demo
+    let changed = false;
+    if (gps.on && gps.signal && Date.now() - gps.seen > 6000) { gps.signal = false; state.speed = 0; changed = true; }
+    const silent = vesc.on && vescSilent();  // 3 s without data means the values are unknown
+    if (silent !== vesc.silent) { vesc.silent = silent; if (silent && !gps.on) state.speed = 0; changed = true; }
+    if (changed) render();
     return;
   }
   const s = state, target = riding ? (limitOn ? TOP[s.mode] : FREE_TOP) : 0;
@@ -303,6 +317,37 @@ setInterval(() => {
   if (s.battery === 0) riding = false;
   if (!menuOpen) render();
 }, 100);
+
+/* road behind the speed number: shows while moving, and runs faster the faster you ride */
+const road = el("g", {opacity:0, "aria-hidden":"true"});
+lcd.prepend(road);  // first child, so everything else is drawn on top
+const HORIZON = 112, DEPTH = 286;  // from the horizon down to the line above the battery
+/* point on the road: side -1 = left edge, 1 = right edge; u 0 = far away, 1 = close */
+const onRoad = (side, u) => `${500 + side * (24 + 265 * u)} ${HORIZON + DEPTH * u}`;
+const strip = (a, b, u1, u2) => `M${onRoad(a, u1)}L${onRoad(b, u1)}L${onRoad(b, u2)}L${onRoad(a, u2)}Z`;
+el("path", {d:strip(-1, 1, 0, 1), fill:"#120204", opacity:.55}, road);
+el("path", {d:strip(-1, -.95, 0, 1) + strip(.95, 1, 0, 1), fill:CYAN, opacity:.8}, road);
+el("path", {d:`M150 ${HORIZON}H850`, stroke:CYAN, "stroke-width":2, opacity:.5}, road);
+const dashes = el("path", {fill:WHITE, opacity:.4}, road);
+let roadPos = 0, roadSeen = 0, roadLast = performance.now();
+function drawRoad(now) {
+  requestAnimationFrame(drawRoad);
+  const dt = Math.min((now - roadLast) / 1000, 0.1);
+  roadLast = now;
+  const speed = menuOpen ? 0 : state.speed;
+  roadSeen = Math.max(0, Math.min(1, roadSeen + (speed >= 1 ? dt : -dt) * 3));  // soft fade in and out
+  road.setAttribute("opacity", roadSeen);
+  if (!roadSeen || speed < 1) return;
+  roadPos = (roadPos + Math.min(speed, 70) * dt * 0.035) % 1;
+  let d = "";
+  for (let i = 0; i < 4; i++) {
+    const z = (i / 4 + roadPos) % 1, near = Math.min(1, z + 0.11);
+    d += strip(-.035, .035, z * z, near * near);                   // middle line
+    d += strip(-.52, -.49, z * z, near * near) + strip(.49, .52, z * z, near * near);  // lanes
+  }
+  dashes.setAttribute("d", d);
+}
+requestAnimationFrame(drawRoad);
 
 /* menu, loading screen, power */
 let menuOpen = true;  // true = riding is paused (menu, loading or off)
@@ -328,31 +373,105 @@ let onSay = () => {};
 const say = t => { text(msg, t, 500, 532, 32, {color:CYAN, max:940}); onSay(t); fitStrokes(); };
 
 function key(x, y, width, name, action) {
-  const frame = el("rect", {x, y, width, height:84, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, menu);
+  const frame = el("rect", {x, y, width, height:70, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, menu);
   const g = label();
   const draw = (str, on) => {
     frame.setAttribute("fill", on ? "#ffe3df" : "none");
-    text(g, str, x + width / 2, y + 22, 40, {max:width - 36, color:on ? INK : WHITE});
+    text(g, str, x + width / 2, y + 17, 36, {max:width - 36, color:on ? INK : WHITE});
   };
   draw(name, false);
-  hit(x, y, width, 84, name, action, menu);
+  hit(x, y, width, 70, name, action, menu);
   return draw;
 }
-const modeKeys = [1,2,3].map(m => key(24 + (m - 1) * 322, 108, 308, "MODE " + m, () => { setMode(m); refreshMenu(); }));
-key(24, 206, 469, "RESET TRIP", () => { state.trip = 0; render(); say("TRIP IS 0"); });
-key(507, 206, 469, "RESET KM", () => { state.odo = 0; state.trip = 0; render(); say("KM IS 0"); });
-key(24, 304, 223, "BATTERY 100%", () => { state.battery = 100; state.voltage = 67.6; render(); say("BATTERY IS 100%"); });
-const lightKey = key(267, 304, 223, "BACKLIGHT", () => { light = (light + 1) % 3; lcd.style.setProperty("--bright", LIGHT[light][1]); refreshMenu(); });
-const gpsKey = key(510, 304, 223, "GPS", () => { gpsToggle(); refreshMenu(); });
-const limitKey = key(753, 304, 223, "LIMIT", () => {
+const modeKeys = [1,2,3].map(m => key(24 + (m - 1) * 322, 104, 308, "MODE " + m, () => { setMode(m); refreshMenu(); }));
+key(24, 182, 469, "RESET TRIP", () => { state.trip = 0; render(); say("TRIP IS 0"); });
+key(507, 182, 469, "RESET KM", () => { state.odo = 0; state.trip = 0; render(); say("KM IS 0"); });
+key(24, 260, 223, "BATTERY 100%", () => { state.battery = 100; state.voltage = 67.6; render(); say("BATTERY IS 100%"); });
+const lightKey = key(267, 260, 223, "BACKLIGHT", () => { light = (light + 1) % 3; lcd.style.setProperty("--bright", LIGHT[light][1]); refreshMenu(); });
+const gpsKey = key(510, 260, 223, "GPS", () => { gpsToggle(); refreshMenu(); });
+const limitKey = key(753, 260, 223, "LIMIT", () => {
   limitOn = !limitOn;
   try { localStorage.setItem(LIMIT_KEY, limitOn ? "0" : "1"); } catch {}
   refreshMenu(); say(limitMsg());
 });
-key(24, 402, 223, "FULL SCREEN", () => fullScreen());
-key(267, 402, 223, "BLUETOOTH", () => bluetooth());
-key(510, 402, 223, "TURN OFF", () => powerOff());
-key(753, 402, 223, "BACK", () => closeMenu());
+key(24, 338, 223, "FULL SCREEN", () => fullScreen());
+key(267, 338, 223, "BLUETOOTH", () => bluetooth());
+key(510, 338, 223, "TURN OFF", () => powerOff());
+key(753, 338, 223, "BACK", () => closeMenu());
+
+key(24, 416, 308, "RIDE STATS", () => openPage("stats"));
+key(346, 416, 308, "RESET SERVICE", () => { state.service = DEFAULTS.service; render(); say("SERVICE IN " + DEFAULTS.service + " KM"); });
+key(668, 416, 308, "ABOUT", () => openPage("about"));
+text(label(), "MADE BY FRENZY", 500, 574, 18, {weight:2.5, gap:30});
+
+/* ride stats: demo and real rides are counted separately; real ones are saved */
+const STATS_KEY = "frenzy-stats";
+const emptyStats = () => ({top:0, km:0, sec:0});
+const stats = {demo:emptyStats(), real:emptyStats()};
+try { Object.assign(stats.real, JSON.parse(localStorage.getItem(STATS_KEY))); } catch {}
+const saveStats = () => { try { localStorage.setItem(STATS_KEY, JSON.stringify(stats.real)); } catch {} };
+let statsLast = performance.now();
+setInterval(() => {
+  const now = performance.now(), dt = Math.min((now - statsLast) / 1000, 2);
+  statsLast = now;
+  if (menuOpen || state.speed < 1) return;
+  const s = real.on ? stats.real : stats.demo;
+  const sec = real.on ? dt : dt * 60;  // demo time: 1 second = 1 minute of riding
+  s.top = Math.max(s.top, state.speed);
+  s.km += state.speed * sec / 3600;
+  s.sec += sec;
+  if (real.on) saveStats();
+}, 500);
+
+/* stats and about screens, drawn over the menu */
+function page(title) {
+  const g = el("g", {display:"none"});
+  el("rect", {x:-2000, y:-2000, width:5000, height:4600, fill:"#2e0a0f"}, g);
+  el("rect", {x:260, y:18, width:480, height:58, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, g);
+  text(el("g", {}, g), title, 500, 32, 30, {max:440});
+  [94, 450].forEach(y => el("line", {x1:18, y1:y, x2:982, y2:y, stroke:WHITE, "stroke-width":2}, g));
+  return g;
+}
+function pageKey(g, x, width, name, action) {
+  el("rect", {x, y:474, width, height:84, rx:3, fill:"none", stroke:WHITE, "stroke-width":2}, g);
+  text(el("g", {}, g), name, x + width / 2, 496, 40, {max:width - 36});
+  hit(x, 474, width, 84, name, action, g);
+}
+const pages = {stats:page("RIDE STATS"), about:page("ABOUT")};
+
+const statRows = ["TOP SPEED", "AVERAGE", "RIDE TIME", "DISTANCE"].map((name, i) => {
+  const y = 128 + i * 80;
+  text(el("g", {}, pages.stats), name, 60, y + 6, 38, {anchor:"start", color:CYAN});
+  return {y, g:el("g", {}, pages.stats)};
+});
+function drawStats() {
+  const s = real.on ? stats.real : stats.demo, min = Math.floor(s.sec / 60);
+  [`${Math.round(s.top)} KMH`,
+   `${s.sec ? Math.round(s.km / s.sec * 3600) : 0} KMH`,
+   `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`,
+   `${s.km.toFixed(1)} KM`
+  ].forEach((v, i) => text(statRows[i].g, v, 940, statRows[i].y, 52, {anchor:"end", max:480}));
+  fitStrokes();
+}
+pageKey(pages.stats, 24, 469, "RESET STATS", () => {
+  Object.assign(real.on ? stats.real : stats.demo, emptyStats());
+  if (real.on) saveStats();
+  drawStats();
+});
+pageKey(pages.stats, 507, 469, "BACK", () => closePage());
+
+text(el("g", {}, pages.about), "FRENZY", 500, 130, 100, {weight:13});
+text(el("g", {}, pages.about), "SCOOTER DASH", 500, 262, 36, {color:CYAN, gap:34});
+text(el("g", {}, pages.about), "MADE BY FRENZY", 500, 350, 54, {max:900});
+pageKey(pages.about, 300, 400, "BACK", () => closePage());
+
+function openPage(name) {
+  const g = pages[name];
+  lcd.appendChild(g); g.setAttribute("display", "inline");
+  if (name === "stats") drawStats(); else fitStrokes();
+}
+const pageShown = () => Object.values(pages).some(g => g.getAttribute("display") !== "none");
+const closePage = () => Object.values(pages).forEach(g => g.setAttribute("display", "none"));
 
 const menuShown = () => menu.getAttribute("display") !== "none";
 const showMenu = on => menu.setAttribute("display", on ? "inline" : "none");
@@ -376,16 +495,21 @@ function notify(t) {
 /* Bluetooth: a real connection. Only the standard battery level is read, if the device offers it. */
 const bt = {device:null, battery:null, icon:null};
 function btLost() {
+  const dropped = vesc.on && !bt.manual;  // lost by itself, not by tapping Bluetooth
   vescStop();
+  vesc.lost = dropped; bt.manual = false;
+  if (dropped) { state.speed = 0; riding = false; }
+  syncReal();
   bt.device = null; bt.battery = null;
   bt.icon?.setAttribute("opacity", .3);
-  notify("BLUETOOTH OFF");
+  notify(dropped ? "CONNECTION LOST" : "BLUETOOTH OFF");
 }
 
 /* VESC over Bluetooth: Nordic UART (VESC Express / NRF UART module) or HM-10 style FFE0.
    Asks the controller for COMM_GET_VALUES 5 times a second and shows the real numbers. */
 const VESC_SET = {polePairs:15, wheelMm:254, vEmpty:54, vFull:67.6};  // change these to match your scooter
-const vesc = {on:false, buf:[], timer:null, seen:0, got:false, last:0};
+const vesc = {on:false, buf:[], timer:null, seen:0, got:false, last:0, silent:false, lost:false};
+const vescSilent = () => Date.now() - vesc.seen > 3000;
 const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 const HM10 = "0000ffe0-0000-1000-8000-00805f9b34fb", HM10_CH = "0000ffe1-0000-1000-8000-00805f9b34fb";
 function crc16(bytes) {
@@ -444,7 +568,8 @@ async function vescStart(server) {
   await tx.startNotifications();
   const ask = vescFrame([4]);
   const send = () => (rx.properties.writeWithoutResponse ? rx.writeValueWithoutResponse(ask) : rx.writeValue(ask)).catch(() => {});
-  vesc.on = true; vesc.got = false; vesc.buf.length = 0; vesc.last = 0; vesc.seen = Date.now();
+  vesc.on = true; vesc.lost = false; vesc.got = false; vesc.buf.length = 0; vesc.last = 0; vesc.seen = Date.now();
+  syncReal(); state.speed = 0; render();
   clearInterval(vesc.timer); vesc.timer = setInterval(send, 200); send();
   setTimeout(() => { if (vesc.on && !vesc.got) notify("NO VESC DATA"); }, 4000);
   return true;
@@ -452,7 +577,7 @@ async function vescStart(server) {
 function vescStop() { clearInterval(vesc.timer); vesc.on = false; vesc.got = false; vesc.buf.length = 0; }
 
 async function bluetooth() {
-  if (bt.device) return bt.device.gatt.disconnect();  // second tap disconnects
+  if (bt.device) { bt.manual = true; return bt.device.gatt.disconnect(); }  // second tap disconnects
   if (!navigator.bluetooth) return explain("BLUETOOTH");
   try {
     const device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:["battery_service", "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "0000ffe0-0000-1000-8000-00805f9b34fb"]});
@@ -465,6 +590,7 @@ async function bluetooth() {
     bt.icon.setAttribute("opacity", 1);
     notify("CONNECTED " + (device.name || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").slice(0, 16));
     try { if (await vescStart(server)) return; } catch { vescStop(); }
+    vesc.lost = false; syncReal(); render();  // not a VESC
     try {
       const c = await (await server.getPrimaryService("battery_service")).getCharacteristic("battery_level");
       const read = v => { bt.battery = v.getUint8(0); state.battery = bt.battery; render(); };
@@ -483,7 +609,9 @@ const screenBox = lcd.parentElement;
 let offTimer;
 function powerOff() {
   hideHelp();
+  vesc.lost = false;
   gpsStop();
+  syncReal();
   pause(true); showMenu(false);
   screenBox.classList.remove("on"); screenBox.classList.add("off");
   offTimer = setTimeout(() => {
@@ -499,6 +627,22 @@ function saveReal() {
 }
 function loadReal() {
   try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
+}
+/* Real mode (GPS or VESC) uses the saved distance; the demo numbers are set aside meanwhile. */
+const real = {on:false, demo:null};
+function syncReal() {
+  const want = gps.on || vesc.on || vesc.lost;
+  if (want && !real.on) {
+    const {trip, odo, service, battery, voltage} = state;
+    real.demo = {trip, odo, service, battery, voltage};
+    Object.assign(state, loadReal() || {trip:0, odo:0, service:DEFAULTS.service}, {speed:0, hubA:0, hubT:0, batT:0});
+    riding = false; real.on = true;
+  } else if (!want && real.on) {
+    saveReal();
+    real.on = false;
+    Object.assign(state, real.demo, {speed:0, hubA:0, hubT:0, batT:0});
+  }
+  keepAwake();
 }
 function metres(a, b) {
   const r = Math.PI / 180, dLat = (b.latitude - a.latitude) * r, dLon = (b.longitude - a.longitude) * r;
@@ -526,20 +670,24 @@ function onFix({coords, timestamp}) {
   state.speed = menuOpen ? 0 : kmh;
   render();
 }
+/* keeps the screen on while real data is in use */
+let wakeLock = null;
 function keepAwake() {
-  navigator.wakeLock?.request("screen").then(l => { if (gps.on) gps.lock = l; else l.release(); }).catch(() => {});
+  const needed = () => gps.on || vesc.on || vesc.lost;
+  const held = () => wakeLock && !wakeLock.released;
+  if (!needed()) { wakeLock?.release(); wakeLock = null; return; }
+  if (held()) return;
+  navigator.wakeLock?.request("screen").then(l => { if (needed() && !held()) wakeLock = l; else l.release(); }).catch(() => {});
 }
 function gpsStart() {
   if (!navigator.geolocation || !window.isSecureContext) return explain("GPS");
-  gps.demo = {trip:state.trip, odo:state.odo, service:state.service};
-  Object.assign(state, loadReal() || {trip:0, odo:0, service:DEFAULTS.service}, {speed:0});
-  riding = false; gps.on = true; gps.signal = false; gps.anchor = null;
+  riding = false; gps.on = true; state.speed = 0; gps.signal = false; gps.anchor = null;
   gps.icon.setAttribute("opacity", 1);
   gps.watch = navigator.geolocation.watchPosition(onFix, err => {
     if (err.code === 1) { gpsStop(); return explain("GPS"); }
     gps.signal = false; state.speed = 0; notify("NO GPS SIGNAL");
   }, {enableHighAccuracy:true, maximumAge:0, timeout:15000});
-  keepAwake();
+  syncReal();
   notify("SEARCHING GPS");
 }
 function gpsStop() {
@@ -547,13 +695,13 @@ function gpsStop() {
   navigator.geolocation.clearWatch(gps.watch);
   saveReal();
   gps.on = false; gps.signal = false;
-  gps.lock?.release(); gps.lock = null;
-  Object.assign(state, gps.demo, {speed:0, hubA:0});
+  state.speed = 0;
+  syncReal();
   gps.icon.setAttribute("opacity", .3);
   notify("GPS OFF");
 }
 const gpsToggle = () => gps.on ? gpsStop() : gpsStart();
-document.addEventListener("visibilitychange", () => { if (gps.on && !document.hidden) keepAwake(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) keepAwake(); });
 
 function fullScreen() {
   const d = document, root = d.documentElement;
@@ -590,8 +738,8 @@ const status = el("g", {}, splash);   // the word under the number
 const titleG = el("g", {transform:"translate(49 0) skewX(-10)"}, splash);
 text(titleG, "FRENZY", 590, 205, 90, {anchor:"start", weight:13, max:360});
 el("path", {d:"M600 322H950L938 329H588z", fill:RED}, splash);
-text(el("g", {}, splash), "SCOOTER DASH", 592, 345, 22, {anchor:"start", color:CYAN, gap:34, weight:3, max:230});
-text(el("g", {}, splash), "HR", 950, 343, 26, {anchor:"end", color:RED, weight:5});
+text(el("g", {"data-tag":"SCOOTER"}, splash), "SCOOTER DASH", 592, 345, 22, {anchor:"start", color:CYAN, gap:34, weight:3, max:230});
+text(el("g", {"data-tag":"HR"}, splash), "HR", 950, 343, 26, {anchor:"end", color:RED, weight:5});
 
 /* wolf and Croatian flag, where the app icons sit in the reference */
 el("image", {href:LOGO, x:600, y:392, width:110, height:110}, splash);
@@ -610,6 +758,44 @@ function hasFlagEmoji() {
   for (let i = 0; i < d.length; i += 4)
     if (d[i+3] > 200 && Math.max(d[i], d[i+1], d[i+2]) - Math.min(d[i], d[i+1], d[i+2]) > 80) return true;
   return false;
+}
+
+/* loading animation and colours */
+const underline = splash.querySelector(`path[fill="${RED}"]`);
+const streaks = el("g", {"aria-hidden":"true"});
+splash.insertBefore(streaks, splash.children[2]);  // above the background, behind everything else
+for (let i = 0; i < 14; i++) {
+  const r = el("rect", {x:0, y:30 + (i * 227) % 545, width:90 + (i * 83) % 200, height:3 + i % 3, rx:2, class:"streak"}, streaks);
+  r.style.animationDelay = (i * 137 % 900) / 1000 + "s";
+}
+/* wraps parts in a new group so they can move without losing their own position */
+function animate(parts, cls, delay) {
+  const g = el("g", {class:cls}, splash);
+  splash.insertBefore(g, parts[0]);
+  parts.forEach(part => g.appendChild(part));
+  g.style.animationDelay = delay + "s";
+}
+const parts = [...splash.children];
+const gauge = parts.indexOf(prog);
+const flag = splash.lastElementChild;
+animate([parts[gauge - 1], prog], "punch", 0);
+animate([titleG], "slide", .15);
+animate([underline], "slide", .3);
+animate([...splash.children].filter(n => n.tagName === "g" && /SCOOTER|HR/.test(n.dataset.tag || "")), "slide", .45);
+animate([splash.querySelector("image")], "rise", .6);
+animate([flag], "rise", .75);
+const ring = el("circle", {cx:CX, cy:CY, r:R, fill:"none", "stroke-width":8, display:"none"}, splash);
+
+/* colour goes once around the rainbow while loading and ends on red */
+function paintLoading(p) {
+  const colour = `hsl(${(350 + p * 3.6) % 360} 95% 60%)`;
+  prog.setAttribute("stroke", colour);
+  underline.setAttribute("fill", colour);
+  streaks.setAttribute("fill", colour);
+  ring.setAttribute("stroke", colour);
+  ring.setAttribute("class", p < 100 ? "" : "burst");
+  ring.setAttribute("display", p < 100 ? "none" : "inline");
+  return colour;
 }
 
 /* "turned off" screen, drawn like the rest of the LCD */
@@ -724,7 +910,7 @@ function boot() {
       prog.setAttribute("opacity", 1);
     } else prog.setAttribute("opacity", 0);
     text(pctG, String(p), CX, 200, 160, {weight:15, max:290});
-    text(status, p < 100 ? "LOADING" : "READY", CX, 388, 28, {color:CYAN, weight:4, gap:22});
+    text(status, p < 100 ? "LOADING" : "READY", CX, 388, 28, {color:paintLoading(p), weight:4, gap:22});
     fitStrokes();
     if (p < 100) return;
     clearInterval(loading);
@@ -738,7 +924,7 @@ function boot() {
 }
 
 addEventListener("keydown", e => {
-  if (e.key === "Escape" && menuShown()) closeMenu();
+  if (e.key === "Escape") { if (pageShown()) closePage(); else if (menuShown()) closeMenu(); }
   if (e.key.toLowerCase() === "f") fullScreen();
 });
 

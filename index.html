@@ -236,7 +236,7 @@ line(18, 400, 982, 400);
 line(18, 480, 982, 480);
 el("path", {fill:CYAN, transform:"translate(926 20) scale(2.2)",
   d:"M22.7 19L13.6 9.9c.9-2.3.4-5-1.5-6.9C10.1 1 7.1.6 4.7 1.7L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"});
-text(group(), "KMH", 770, 330, 40, {anchor:"start", color:CYAN});
+text(group(), "KMH", 752, 168, 40, {anchor:"start", color:CYAN});
 text(group(), "+", 907, 112, 76, {weight:5});
 text(group(), "-", 907, 292, 76, {weight:5});
 
@@ -251,7 +251,7 @@ const out = {};
   .forEach(k => out[k] = group());
 
 /* ---- state ---- */
-const DEFAULTS = {service:1000, speed:0, battery:100, voltage:67.6, hubT:0, batT:0, hubA:0, trip:0, odo:0, mode:3};
+const DEFAULTS = {service:1000, speed:0, battery:100, voltage:67.2, hubT:0, batT:0, hubA:0, trip:0, odo:0, mode:3};
 const state = {...DEFAULTS};
 let notice = "";
 const gps = {on:false, signal:false, watch:null, anchor:null, seen:0, icon:null};
@@ -264,7 +264,7 @@ function render() {
   const noCtl = (vesc.on || vesc.lost) && !live;  // controller expected, but no fresh data
   const blind = noCtl || (gps.on && !vesc.on);    // no real voltage, temperatures or amps
   text(out.service, notice || `SERVICE IN ${Math.round(s.service)} KM`, 500, 32, 30, {max:450});
-  text(out.speed, (gps.on ? !gps.signal : noCtl) ? "--" : String(Math.round(s.speed)), 500, 104, 272, {weight:25, max:450, sx:1.25});
+  text(out.speed, (gps.on ? !gps.signal : noCtl) ? "--" : String(Math.round(s.speed)), 500, 92, 148, {weight:17, max:450, sx:1.2});
   text(out.mode, `MODE: ${s.mode}`, 907, 220, 38, {max:140});
   text(out.battery, blind && bt.battery === null ? "--%" : `${Math.round(s.battery)}%`, 34, 418, 44, {anchor:"start"});
   text(out.voltage, blind ? "--V" : `${s.voltage.toFixed(1)}V`, 966, 418, 44, {anchor:"end"});
@@ -283,12 +283,12 @@ function render() {
 function setMode(m) { state.mode = Math.min(3, Math.max(1, m)); render(); }
 
 /* simulated ride: hold the big number (or Space / Up arrow) */
-const TOP = {1:15, 2:25, 3:45};
+const TOP = {1:20, 2:40, 3:70};  // KuKirin G4 speed levels
 const FREE_TOP = 130;  // top speed in the demo when the limit is turned off
 const LIMIT_KEY = "frenzy-no-limit";
 let limitOn = true;
 try { limitOn = localStorage.getItem(LIMIT_KEY) !== "1"; } catch {}
-const limitMsg = () => limitOn ? "TOP SPEED  15  25  45 KMH" : "SPEED LIMIT OFF";
+const limitMsg = () => limitOn ? "TOP SPEED  20  40  70 KMH" : "SPEED LIMIT OFF";
 let riding = false, last = performance.now();
 setInterval(() => {
   const now = performance.now(), dt = Math.min((now - last) / 1000, 0.5);
@@ -311,41 +311,43 @@ setInterval(() => {
   s.battery = Math.max(0, s.battery - km * 0.6);
   s.hubA = riding && s.battery > 0 ? 4 * s.mode + s.speed / 5 : 0;
   if (bt.battery !== null) s.battery = bt.battery;
-  s.voltage = 54 + 13.6 * s.battery / 100 - s.hubA * 0.05;
+  s.voltage = 54 + 13.2 * s.battery / 100 - s.hubA * 0.05;
   s.hubT += ((s.speed > 0 ? 20 + s.hubA : 0) - s.hubT) * dt * 0.2;
   s.batT += ((s.speed > 0 ? 18 + s.hubA / 2 : 0) - s.batT) * dt * 0.15;
   if (s.battery === 0) riding = false;
   if (!menuOpen) render();
 }, 100);
 
-/* road behind the speed number: shows while moving, and runs faster the faster you ride */
-const road = el("g", {opacity:0, "aria-hidden":"true"});
+/* road under the speed number: always there, and it moves when you ride */
+const road = el("g", {"aria-hidden":"true"});
 lcd.prepend(road);  // first child, so everything else is drawn on top
-const HORIZON = 112, DEPTH = 286;  // from the horizon down to the line above the battery
+const HORIZON = 256, DEPTH = 142;  // from the horizon down to the line above the battery
 /* point on the road: side -1 = left edge, 1 = right edge; u 0 = far away, 1 = close */
-const onRoad = (side, u) => `${500 + side * (24 + 265 * u)} ${HORIZON + DEPTH * u}`;
+const onRoad = (side, u) => `${500 + side * (22 + 318 * u)} ${HORIZON + DEPTH * u}`;
 const strip = (a, b, u1, u2) => `M${onRoad(a, u1)}L${onRoad(b, u1)}L${onRoad(b, u2)}L${onRoad(a, u2)}Z`;
-el("path", {d:strip(-1, 1, 0, 1), fill:"#120204", opacity:.55}, road);
-el("path", {d:strip(-1, -.95, 0, 1) + strip(.95, 1, 0, 1), fill:CYAN, opacity:.8}, road);
-el("path", {d:`M150 ${HORIZON}H850`, stroke:CYAN, "stroke-width":2, opacity:.5}, road);
-const dashes = el("path", {fill:WHITE, opacity:.4}, road);
-let roadPos = 0, roadSeen = 0, roadLast = performance.now();
+el("path", {d:strip(-1, 1, 0, 1), fill:"#0d0102", opacity:.8}, road);
+el("path", {d:strip(-1, -.95, 0, 1) + strip(.95, 1, 0, 1), fill:CYAN}, road);
+el("path", {d:`M150 ${HORIZON}H850`, stroke:CYAN, "stroke-width":2, opacity:.6}, road);
+const dashes = el("path", {fill:WHITE}, road);
+const posts = el("path", {fill:CYAN}, road);  // roadside posts
+let roadPos = 0, roadLast = performance.now(), roadDrawn = -1;
 function drawRoad(now) {
   requestAnimationFrame(drawRoad);
   const dt = Math.min((now - roadLast) / 1000, 0.1);
   roadLast = now;
-  const speed = menuOpen ? 0 : state.speed;
-  roadSeen = Math.max(0, Math.min(1, roadSeen + (speed >= 1 ? dt : -dt) * 3));  // soft fade in and out
-  road.setAttribute("opacity", roadSeen);
-  if (!roadSeen || speed < 1) return;
+  const speed = menuOpen || state.speed < 1 ? 0 : state.speed;
   roadPos = (roadPos + Math.min(speed, 70) * dt * 0.035) % 1;
-  let d = "";
+  if (roadPos === roadDrawn) return;  // standing still: nothing to redraw
+  roadDrawn = roadPos;
+  let d = "", side = "";
   for (let i = 0; i < 4; i++) {
-    const z = (i / 4 + roadPos) % 1, near = Math.min(1, z + 0.11);
-    d += strip(-.035, .035, z * z, near * near);                   // middle line
-    d += strip(-.52, -.49, z * z, near * near) + strip(.49, .52, z * z, near * near);  // lanes
+    const z = (i / 4 + roadPos) % 1, u = z * z, near = Math.min(1, z + 0.12);
+    d += strip(-.045, .045, u, near * near);
+    for (const s of [-1.16, 1.12]) side += strip(s, s + .04, u, Math.min(1, u + .02)).replace("Z", "Z ") +
+      `M${500 + s * (22 + 318 * u)} ${HORIZON + DEPTH * u}h${2 + 7 * u}v${-4 - 34 * u}h${-2 - 7 * u}Z`;
   }
   dashes.setAttribute("d", d);
+  posts.setAttribute("d", side);
 }
 requestAnimationFrame(drawRoad);
 
@@ -386,7 +388,7 @@ function key(x, y, width, name, action) {
 const modeKeys = [1,2,3].map(m => key(24 + (m - 1) * 322, 104, 308, "MODE " + m, () => { setMode(m); refreshMenu(); }));
 key(24, 182, 469, "RESET TRIP", () => { state.trip = 0; render(); say("TRIP IS 0"); });
 key(507, 182, 469, "RESET KM", () => { state.odo = 0; state.trip = 0; render(); say("KM IS 0"); });
-key(24, 260, 223, "BATTERY 100%", () => { state.battery = 100; state.voltage = 67.6; render(); say("BATTERY IS 100%"); });
+key(24, 260, 223, "BATTERY 100%", () => { state.battery = 100; state.voltage = 67.2; render(); say("BATTERY IS 100%"); });
 const lightKey = key(267, 260, 223, "BACKLIGHT", () => { light = (light + 1) % 3; lcd.style.setProperty("--bright", LIGHT[light][1]); refreshMenu(); });
 const gpsKey = key(510, 260, 223, "GPS", () => { gpsToggle(); refreshMenu(); });
 const limitKey = key(753, 260, 223, "LIMIT", () => {
@@ -399,9 +401,10 @@ key(267, 338, 223, "BLUETOOTH", () => bluetooth());
 key(510, 338, 223, "TURN OFF", () => powerOff());
 key(753, 338, 223, "BACK", () => closeMenu());
 
-key(24, 416, 308, "RIDE STATS", () => openPage("stats"));
-key(346, 416, 308, "RESET SERVICE", () => { state.service = DEFAULTS.service; render(); say("SERVICE IN " + DEFAULTS.service + " KM"); });
-key(668, 416, 308, "ABOUT", () => openPage("about"));
+key(24, 416, 223, "RIDE STATS", () => openPage("stats"));
+key(267, 416, 223, "RESET SERVICE", () => { state.service = DEFAULTS.service; render(); say("SERVICE IN " + DEFAULTS.service + " KM"); });
+key(510, 416, 223, "SPECS", () => openPage("specs"));
+key(753, 416, 223, "ABOUT", () => openPage("about"));
 text(label(), "MADE BY FRENZY", 500, 574, 18, {weight:2.5, gap:30});
 
 /* ride stats: demo and real rides are counted separately; real ones are saved */
@@ -437,7 +440,7 @@ function pageKey(g, x, width, name, action) {
   text(el("g", {}, g), name, x + width / 2, 496, 40, {max:width - 36});
   hit(x, 474, width, 84, name, action, g);
 }
-const pages = {stats:page("RIDE STATS"), about:page("ABOUT")};
+const pages = {stats:page("RIDE STATS"), about:page("ABOUT"), specs:page("SPECS")};
 
 const statRows = ["TOP SPEED", "AVERAGE", "RIDE TIME", "DISTANCE"].map((name, i) => {
   const y = 128 + i * 80;
@@ -464,6 +467,16 @@ text(el("g", {}, pages.about), "FRENZY", 500, 130, 100, {weight:13});
 text(el("g", {}, pages.about), "SCOOTER DASH", 500, 262, 36, {color:CYAN, gap:34});
 text(el("g", {}, pages.about), "MADE BY FRENZY", 500, 350, 54, {max:900});
 pageKey(pages.about, 300, 400, "BACK", () => closePage());
+
+[["MOTOR", "2000 W"], ["TOP SPEED", "70 KMH"], ["RANGE", "UP TO 75 KM"], ["BATTERY", "60 V 20 AH"],
+ ["CHARGER", "67.2 V 2 A"], ["CHARGE TIME", "10-12 H"], ["WEIGHT", "35-39 KG"], ["MAX LOAD", "120 KG"],
+ ["TYRES", "11 INCH TUBELESS"], ["BRAKES", "DISC F AND R"], ["WATERPROOF", "IP54"], ["SPEED LEVELS", "20 40 70"]
+].forEach(([name, value], i) => {
+  const x = i < 6 ? 30 : 520, y = 118 + (i % 6) * 54;
+  text(el("g", {}, pages.specs), name, x, y, 24, {anchor:"start", color:CYAN, max:200});
+  text(el("g", {}, pages.specs), value, x + 450, y - 3, 30, {anchor:"end", max:240});
+});
+pageKey(pages.specs, 300, 400, "BACK", () => closePage());
 
 function openPage(name) {
   const g = pages[name];
@@ -507,7 +520,7 @@ function btLost() {
 
 /* VESC over Bluetooth: Nordic UART (VESC Express / NRF UART module) or HM-10 style FFE0.
    Asks the controller for COMM_GET_VALUES 5 times a second and shows the real numbers. */
-const VESC_SET = {polePairs:15, wheelMm:254, vEmpty:54, vFull:67.6};  // change these to match your scooter
+const VESC_SET = {polePairs:15, wheelMm:279, vEmpty:54, vFull:67.2};  // change these to match your scooter
 const vesc = {on:false, buf:[], timer:null, seen:0, got:false, last:0, silent:false, lost:false};
 const vescSilent = () => Date.now() - vesc.seen > 3000;
 const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
